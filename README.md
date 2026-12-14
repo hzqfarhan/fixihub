@@ -41,6 +41,7 @@ These are the default presets. The superadmin can change any permission per pers
 All tables live in the private `hub` schema. Browsers can only call `public.hub_api(action, data)`, which checks permissions for every action. The server (CHIP callbacks, receipts, Telegram) uses `public.hub_server(...)` with the service-role key. Install everything with [`supabase/production/v2-ALL-IN-ONE.sql`](supabase/production/v2-ALL-IN-ONE.sql).
 
 Solid lines are foreign keys. Dotted lines are links filled in by database rules and triggers. `text_array` means Postgres `text[]`.
+Picture version (for reports and slides): [docs/FIXIHUB-ERD-v2.png](docs/FIXIHUB-ERD-v2.png).
 
 ```mermaid
 erDiagram
