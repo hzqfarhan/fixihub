@@ -39,7 +39,7 @@ export function BooksTab() {
         <td><div className="book-row"><BookCover book={b} small /><div><b>{b.title}</b><br /><small>{b.author}</small></div></div></td>
         <td>{money(b.price)}</td>
         <td>{b.sale_mode === "sale" ? "In stock sale" : b.sale_mode === "preorder" ? "Preorder" : "Browse only"}</td>
-        <td>{b.sale_mode === "sale" ? <b className={b.stock <= 5 ? "warn" : ""}>{b.stock}</b> : "—"}</td>
+        <td>{b.sale_mode === "sale" ? <b className={b.stock <= 5 ? "warn" : ""}>{b.stock}</b> : b.sale_mode === "preorder" ? <small className="muted-note">Set in Launches</small> : <span>{b.stock}<br /><small className="muted-note">not on sale</small></span>}</td>
         <td>{b.active ? "Yes" : "Hidden"}</td>
         <td className="row-actions">{h.can("books.manage") && <button className="text-link" onClick={() => setEdit(b)}>Edit</button>}
           {h.can("stock.adjust") && <button className="text-link" onClick={() => setStock(b)}>Stock</button>}</td>
@@ -86,7 +86,10 @@ function StockModal({ book, onClose }: { book: Book; onClose: () => void }) {
   return <Modal title={`Stock · ${book.title}`} onClose={onClose}>
     <form className="admin-form" onSubmit={e => { e.preventDefault(); void run(() => h.act("stock.adjust", { book_id: book.id, delta, reason }, "Stock updated."), onClose); }}>
       <p>Now available: <b>{book.stock}</b> → after change: <b>{book.stock + delta}</b></p>
-      <label>Add (positive) or remove (negative) copies<input type="number" required value={delta} onChange={e => setDelta(Math.trunc(Number(e.target.value)))} /></label>
+      {book.sale_mode !== "sale" && <p className="form-note">{book.sale_mode === "preorder"
+        ? "This book is a preorder, so customers buy from its launch capacity (Launches tab), not from this stock count."
+        : "This book is set to “Browse only”, so it stays not for sale whatever the stock. Edit the book and choose “In-stock sale” to sell it."}</p>}
+      <label>Copies to add (e.g. 50) or remove (e.g. -3). This adds to the current count, it does not replace it.<input type="number" required value={delta} onChange={e => setDelta(Math.trunc(Number(e.target.value)))} /></label>
       <label>Reason (saved in the log)<input required minLength={3} value={reason} onChange={e => setReason(e.target.value)} placeholder="New delivery from printer / damaged copies / stock count" /></label>
       {error && <p className="form-error">{error}</p>}
       <button className="button primary" disabled={busy || !delta || book.stock + delta < 0}>Save</button>

@@ -85,8 +85,13 @@ async function tg<T = unknown>(method: string, body: object | FormData): Promise
 
 export async function telegramConfig(actor: string | null = null): Promise<Config> {
   const c = await hubServer<Config>("telegram.config", actor);
-  const env = Object.fromEntries(TOPICS.map(t => [t.kind, Number(process.env[`TELEGRAM_TOPIC_${t.kind}`]) || 0]).filter(([, v]) => v));
-  return { ...c, chat_id: c.chat_id || process.env.TELEGRAM_CHAT_ID || "", topics: { ...env, ...(c.topics || {}) }, off: c.off || [] };
+  const envChat = (process.env.TELEGRAM_CHAT_ID || "").trim();
+  const chat = c.chat_id || envChat;
+  // Topic IDs in env belong to the env group only. If the admin picked another group, ignore them.
+  const envTopics = chat && chat === envChat
+    ? Object.fromEntries(TOPICS.map(t => [t.kind, Number(process.env[`TELEGRAM_TOPIC_${t.kind}`]) || 0]).filter(([, v]) => v))
+    : {};
+  return { ...c, chat_id: chat, topics: { ...envTopics, ...(c.topics || {}) }, off: c.off || [] };
 }
 
 async function send(chat: string, thread: number | undefined, job: OutboxJob) {
