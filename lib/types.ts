@@ -88,6 +88,7 @@ export type Order = {
   address: string;
   region?: string;
   tracking_number: string | null;
+  courier?: string | null;
   items: OrderItem[];
   payments?: Payment[];
   request_id?: string;

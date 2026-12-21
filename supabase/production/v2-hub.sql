@@ -340,6 +340,20 @@ create table if not exists hub.outbox (
  unique (kind, source_id)
 );
 create index if not exists outbox_pending on hub.outbox(available_at, created_at) where sent_at is null;
+-- Customer emails ("your order has shipped"), queued once per order and sent by the worker.
+alter table hub.orders add column if not exists courier text;
+alter table hub.orders drop constraint if exists orders_courier_check;
+alter table hub.orders add constraint orders_courier_check check (courier is null or length(courier) between 2 and 40);
+create table if not exists hub.email_outbox (
+ id uuid primary key default gen_random_uuid(),
+ kind text not null check (kind in ('shipped')),
+ order_id uuid not null references hub.orders(id) on delete cascade,
+ to_email text not null check (to_email ~* '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
+ created_at timestamptz not null default now(), attempts integer not null default 0,
+ available_at timestamptz not null default now(), lease uuid, sent_at timestamptz, last_error text,
+ unique (kind, order_id)
+);
+create index if not exists email_outbox_pending on hub.email_outbox(available_at, created_at) where sent_at is null;
 create or replace function hub.telegram_kinds() returns text[] language sql immutable as $$
  select array['LOGIN','RETURNING','PENDING','ORDER','POS','PAYMENT','CANCEL','FULFIL','STOCK','SECURITY','FEEDBACK','SUMMARY']::text[]
 $$;
@@ -357,7 +371,7 @@ create table if not exists hub.feedback (
 -- Every table is private: no direct API access. Only the functions below.
 do $$ declare t text; begin
  foreach t in array array['settings','profiles','role_presets','team_invites','audit_log','books','campaigns','announcements','queue',
-  'orders','order_items','uploads','payments','notifications','outbox','feedback'] loop
+  'orders','order_items','uploads','payments','notifications','outbox','email_outbox','feedback'] loop
   execute format('alter table hub.%I enable row level security', t);
  end loop;
 end $$;
@@ -927,7 +941,11 @@ begin
     if o.fulfilment <> 'shipping' or o.status not in ('paid','preparing') then raise exception 'Only paid delivery orders can be shipped.'; end if;
     if not hub.released(o.id) then raise exception 'This preorder is not released yet.'; end if;
     if length(trim(coalesce(p_data ->> 'tracking', ''))) not between 3 and 120 then raise exception 'Enter the tracking number.'; end if;
-    update hub.orders set status = 'shipped', tracking_number = trim(p_data ->> 'tracking'), shipped_at = clock_timestamp() where id = o.id;
+    update hub.orders set status = 'shipped', tracking_number = trim(p_data ->> 'tracking'),
+     courier = nullif(left(trim(coalesce(p_data ->> 'courier', '')), 40), ''), shipped_at = clock_timestamp() where id = o.id;
+    if trim(o.email) ~* '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' then
+     insert into hub.email_outbox(kind, order_id, to_email) values ('shipped', o.id, lower(trim(o.email))) on conflict (kind, order_id) do nothing;
+    end if;
    when 'complete' then
     if not hub.can('orders.fulfil') then return hub.denied('order.complete', 'orders.fulfil'); end if;
     if o.status <> 'shipped' then raise exception 'Only shipped orders can be marked delivered.'; end if;
@@ -1142,7 +1160,7 @@ grant execute on function public.hub_api(text, jsonb) to anon, authenticated;
 -- verified the user's session (p_actor) or CHIP's signature.
 create or replace function public.hub_server(p_action text, p_actor uuid, p_data jsonb default '{}'::jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare s hub.settings; o hub.orders; p hub.payments; u hub.uploads; j hub.outbox; v_status text; v_cents bigint;
+declare s hub.settings; o hub.orders; p hub.payments; u hub.uploads; j hub.outbox; v_status text; v_cents bigint; v_mail jsonb;
 begin
  p_data := coalesce(p_data, '{}'::jsonb);
  perform set_config('hub.actor', coalesce(p_actor::text, ''), true);
@@ -1235,6 +1253,23 @@ begin
   update hub.outbox set available_at = now() + make_interval(secs => greatest(30, least(86400, coalesce((p_data ->> 'delay')::integer, 60)))),
    last_error = left(p_data ->> 'error', 120), lease = null where id = (p_data ->> 'id')::uuid and lease = (p_data ->> 'lease')::uuid;
 
+ elsif p_action = 'email.claim' then
+  with c as (select id from hub.email_outbox where sent_at is null and available_at <= now() and attempts < 20
+             order by created_at, id for update skip locked limit 1),
+  x as (update hub.email_outbox e set lease = gen_random_uuid(), available_at = now() + interval '2 minutes', attempts = e.attempts + 1
+        from c where e.id = c.id returning e.*)
+  select jsonb_build_object('id', x.id, 'lease', x.lease, 'kind', x.kind, 'to', x.to_email, 'attempts', x.attempts,
+   'order', jsonb_build_object('id', r.id, 'ref', hub.ref(r), 'customer_name', r.customer_name, 'tracking_number', r.tracking_number,
+    'courier', r.courier, 'shipped_at', r.shipped_at, 'address', r.address,
+    'items', (select coalesce(jsonb_agg(jsonb_build_object('title', i.title, 'quantity', i.quantity) order by i.title), '[]'::jsonb)
+              from hub.order_items i where i.order_id = r.id)))
+   into v_mail from x join hub.orders r on r.id = x.order_id;
+  return v_mail;
+ elsif p_action = 'email.sent' then
+  update hub.email_outbox set sent_at = now(), last_error = null, lease = null where id = (p_data ->> 'id')::uuid and lease = (p_data ->> 'lease')::uuid;
+ elsif p_action = 'email.retry' then
+  update hub.email_outbox set available_at = now() + make_interval(secs => greatest(60, least(86400, coalesce((p_data ->> 'delay')::integer, 300)))),
+   last_error = left(p_data ->> 'error', 200), lease = null where id = (p_data ->> 'id')::uuid and lease = (p_data ->> 'lease')::uuid;
  elsif p_action = 'telegram.config' then
   return jsonb_build_object('chat_id', s.telegram_chat_id, 'topics', s.telegram_topics, 'off', to_jsonb(s.telegram_off),
    'is_superadmin', p_actor is not null and hub.is_superadmin(p_actor));

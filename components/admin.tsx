@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { COURIERS } from "@/lib/couriers";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, BookOpen, CalendarDays, Download, History, LayoutDashboard, Megaphone, QrCode, Receipt, ScanLine,
   Send, ShieldCheck, ShoppingBag, Store as StoreIcon, Users, Wallet } from "lucide-react";
@@ -154,14 +155,14 @@ function OrdersTab({ open }: { open: (id: string) => void }) {
 function OrderModal({ id, onClose }: { id: string; onClose: () => void }) {
   const h = useHub();
   const o = h.data.orders.find(x => x.id === id);
-  const [note, setNote] = useState(""), [tracking, setTracking] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [note, setNote] = useState(""), [tracking, setTracking] = useState(""), [courier, setCourier] = useState<string>(COURIERS[0]), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [history, setHistory] = useState<AuditEntry[] | null>(null);
   useEffect(() => { if (h.can("logs.view")) hubCall<AuditEntry[]>("logs.list", { entity_id: id, limit: 100 }).then(setHistory).catch(() => setHistory([])); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!o) return <Modal title="Order" onClose={onClose}><p>This order is not in your view.</p></Modal>;
   async function run(action: Parameters<typeof h.transition>[1], need = true) {
     if (need && note.trim().length < 3) return setError("Write a short note (what you did or why).");
     setBusy(true); setError("");
-    try { await h.transition(o!.id, action, note.trim() || action, tracking); setNote(""); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { await h.transition(o!.id, action, note.trim() || action, tracking, courier); setNote(""); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const fulfil = h.can("orders.fulfil");
   return <Modal title={`${ref(o)} · ${STATUS_LABEL[o.status]}`} onClose={onClose}>
@@ -170,11 +171,13 @@ function OrderModal({ id, onClose }: { id: string; onClose: () => void }) {
       <p>{o.channel === "pos" ? "POS sale at counter" : o.fulfilment === "pickup" ? "Pickup in store" : `Post to: ${o.address} (${o.region})`}</p>
       <ul className="plain-list">{o.items.map(i => <li key={i.book_id}>{i.quantity}× {i.title} · {money(i.unit_price * i.quantity)}{i.sale_mode === "preorder" ? " · preorder" : ""}</li>)}</ul>
       <p>Books {money(o.book_total)} + {o.fulfilment === "shipping" ? "postage" : "pickup"} {money(o.shipping_total)} = <b>{money(total(o))}</b></p>
-      <p className="fineprint">Created {myt(o.created_at)}{o.paid_at ? ` · paid ${myt(o.paid_at)} via ${o.payment_method === "chip" ? "CHIP" : "DuitNow QR"}` : ""}{o.picked_up_at ? ` · collected ${myt(o.picked_up_at)}` : ""}{o.tracking_number ? ` · tracking ${o.tracking_number}` : ""}</p>
+      <p className="fineprint">Created {myt(o.created_at)}{o.paid_at ? ` · paid ${myt(o.paid_at)} via ${o.payment_method === "chip" ? "CHIP" : "DuitNow QR"}` : ""}{o.picked_up_at ? ` · collected ${myt(o.picked_up_at)}` : ""}{o.tracking_number ? ` · ${o.courier ? o.courier + " " : ""}tracking ${o.tracking_number}` : ""}</p>
       {o.cancel_reason && <p className="order-message">Reason: {o.cancel_reason}</p>}
       {!!o.payments?.length && <><h3>Payments</h3><ul className="plain-list">{o.payments.map(p => <li key={p.id}>{p.provider === "chip" ? "CHIP" : "DuitNow QR"} · {money(p.amount)} · {p.status}{p.is_test ? " (TEST)" : ""}{p.reference ? ` · ref ${p.reference}` : ""}{p.note ? ` · ${p.note}` : ""}</li>)}</ul></>}
       <label>Note for the log (required)<input value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder="e.g. Packed by Aisya / Refunded via CHIP portal" /></label>
-      {fulfil && o.fulfilment === "shipping" && ["paid", "preparing"].includes(o.status) && <label>Tracking number<input value={tracking} onChange={e => setTracking(e.target.value)} maxLength={120} /></label>}
+      {fulfil && o.fulfilment === "shipping" && ["paid", "preparing"].includes(o.status) && <><div className="form-row"><label>Courier<select value={courier} onChange={e => setCourier(e.target.value)}>{COURIERS.map(c => <option key={c}>{c}</option>)}</select></label>
+        <label>Tracking number<input value={tracking} onChange={e => setTracking(e.target.value)} maxLength={120} placeholder="e.g. ER123456789MY" /></label></div>
+        <p className="fineprint">{o.email ? `When you mark it shipped, ${o.email} gets an email with the courier and tracking number.` : "This order has no email address, so no shipping email will be sent."}</p></>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="button-row">
         {fulfil && o.status === "paid" && <button className="button secondary" disabled={busy} onClick={() => run("prepare")}>Mark preparing</button>}

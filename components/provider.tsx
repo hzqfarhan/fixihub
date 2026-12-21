@@ -42,7 +42,7 @@ type Hub = {
   upload: (order: string, file: File, reference: string) => Promise<void>;
   receipt: (path: string) => Promise<string>;
   act: <T = unknown>(action: string, input: object, message?: string) => Promise<T>;
-  transition: (id: string, action: "cancel" | "prepare" | "ready" | "ship" | "complete" | "request_refund" | "refund", note: string, tracking?: string) => Promise<void>;
+  transition: (id: string, action: "cancel" | "prepare" | "ready" | "ship" | "complete" | "request_refund" | "refund", note: string, tracking?: string, courier?: string) => Promise<void>;
   logout: () => Promise<void>;
   updateName: (name: string) => Promise<void>;
   saveDelivery: (delivery: SavedDelivery | undefined) => Promise<void>;
@@ -185,7 +185,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
   return <Context.Provider value={{
     data, profile, store, settings, server, demo: false, commerceAvailable, paymentReady, backendReady, ready, error, toast, cart, unread, setUnread, can,
     notify, setCart, add, placeOrder, payChip, upload, receipt, act, logout, updateName, refresh: () => refresh(),
-    transition: async (id, action, note, tracking) => { await act("order.transition", { id, action, note, tracking }, "Order updated."); },
+    transition: async (id, action, note, tracking, courier) => { await act("order.transition", { id, action, note, tracking, courier }, action === "ship" ? "Marked shipped. The customer will get an email with the tracking number." : "Order updated."); },
     saveDelivery: async delivery => { await act("profile.update", { delivery: delivery || null }, delivery ? "Delivery details saved." : "Saved address removed."); },
   }}>{children}</Context.Provider>;
 }

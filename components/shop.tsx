@@ -275,7 +275,7 @@ export function Orders() {
             <p className="fineprint">Keep this code private. Anyone with it can collect your order.</p></div>
         </div>}
         {o.status === "completed" && o.picked_up_at && <p className="order-message">Collected on {time(o.picked_up_at)}. Enjoy the read!</p>}
-        {o.status === "shipped" && <p className="order-message">Shipped. Tracking: <strong>{o.tracking_number}</strong></p>}
+        {o.status === "shipped" && <p className="order-message">Shipped{o.courier ? ` with ${o.courier}` : ""}. Tracking: <strong>{o.tracking_number}</strong></p>}
         {o.status === "payment_issue" && <p className="order-message">Your payment arrived after the copies ran out. We'll refund you. Contact {h.store?.support_contact || "the store"} if you have questions.</p>}
         {o.status === "cancelled" && o.refund_due && <p className="order-message">Cancelled by the store: {o.cancel_reason}. A refund is being arranged.</p>}
         <div className="order-actions">

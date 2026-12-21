@@ -73,6 +73,9 @@ The old Telegram bot token was committed in `.env.example`, and the GitHub repo 
    | `CHIP_TEST_MODE` | `true` |
    | `TELEGRAM_BOT_TOKEN` | **new** token from step 0 (group and topics are set up in Admin, see step 5b) |
    | `CRON_SECRET` | any long random string |
+   | `RESEND_API_KEY` | from Resend (step 5c) — shipping emails to customers |
+   | `EMAIL_FROM` | e.g. `FIXIHUB <orders@fixihub.seladevs.my>` (a domain verified in Resend) |
+   | `EMAIL_REPLY_TO` | optional: where customer replies go |
 
 3. **Deploy.**
 4. **Settings → Domains** → add `fixihub.seladevs.my`. Then at your DNS provider, add a **CNAME** `fixihub` → `cname.vercel-dns.com`.
@@ -142,6 +145,21 @@ Messages go out a few seconds after each action. Anything that fails is retried.
 
 ---
 
+## 5c. Shipping emails to customers (15 min)
+
+When staff click **Mark shipped**, the customer gets an email with the courier, tracking number, items, address and a "View my order" button. Each email is sent once; failures are retried by the worker.
+
+1. Sign up at **resend.com**. The free plan sends 3,000 emails a month but **only 100 a day**. On a big launch day with more than 100 parcels, the rest stay queued and are retried automatically after the daily quota resets (midnight UTC = 8am Malaysia). If you expect that, upgrade to Pro for launch month.
+2. **Domains → Add domain** → `fixihub.seladevs.my` (or `seladevs.my`). Add the DNS records it shows (at your domain/DNS provider), then click **Verify**. Until the domain is verified, customer emails can't be sent; they wait in the queue and go out once it is.
+3. **API Keys → Create API key** (permission: *Sending access*).
+4. In Vercel add `RESEND_API_KEY`, `EMAIL_FROM` (an address on the verified domain) and optionally `EMAIL_REPLY_TO`, then **redeploy**.
+5. Test: ship a test order to your own email. The email normally arrives within a few seconds; if not, the minute worker sends it.
+6. Re-run the latest `v2-ALL-IN-ONE.sql` once if your database was installed before this feature (it adds the courier field and the email queue; your data is kept).
+
+Customers with no email address on the order are simply skipped.
+
+---
+
 ## 6. Test everything in CHIP test mode (45 min)
 
 Use two phones or laptops: one as a customer, one as staff with the Admin page open.
@@ -153,7 +171,7 @@ Use two phones or laptops: one as a customer, one as staff with the Admin page o
 - [ ] Staff: Orders → open the order → **Ready for pickup**.
 - [ ] Cashier: **Pickup scanner** → scan the customer's QR → **Hand over**. Scanning it again must say "Already collected".
 - [ ] Cashier: **POS** → tap books → **Charge** → scan the QR with a phone → pay. The POS screen should turn **PAID** by itself.
-- [ ] Post order to Sabah: postage = East Malaysia rate. Staff: **Mark shipped** with tracking.
+- [ ] Post order to Sabah: postage = East Malaysia rate. Staff: pick the courier and **Mark shipped** with tracking → customer gets the shipping email.
 - [ ] Admin: cancel a paid order → **cancellation sound** on staff devices → "Refund due" → **Refund done**.
 - [ ] QR backup: Payment settings → untick CHIP → place an order → pay by QR → upload a receipt → staff approve in **QR receipts**. Tick CHIP back on.
 - [ ] Let an unpaid order sit past the hold time: it should expire and the stock should come back.

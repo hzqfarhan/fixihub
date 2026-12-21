@@ -151,6 +151,41 @@ async function main() {
   r = await api("order.transition", { id: od.id, action: "refund", note: "Refunded via CHIP portal" });
   rows = await root(`select status from hub.orders where id='${od.id}'`); assert.equal(rows[0].status, "refunded");
 
+  // Shipping: courier + tracking saved, customer email queued exactly once, sent by the worker
+  const sb = await api("book.save", { slug: "ship-book", title: "Ship Book", price: 20, sale_mode: "sale", active: true });
+  await api("stock.adjust", { book_id: sb.id, delta: 5, reason: "Printer delivery" });
+  await as(ids.B);
+  const os = await api("order.create", { request_id: crypto.randomUUID(), items: [{ book_id: sb.id, quantity: 1 }], fulfilment: "shipping",
+    email: "Reader.B@Example.my", phone: "+60123456780", country: "MY", region: "Selangor", address: "12 Jalan Mawar, Shah Alam" });
+  await server(); await srv("chip.attach", ids.B, { order_id: os.id, purchase_id: "chip_ship", checkout_url: "https://x" });
+  await srv("chip.sync", null, { purchase_id: "chip_ship", status: "paid", total_cents: 2500 });
+  await as(ids.C);
+  await fails(() => api("order.transition", { id: os.id, action: "ship", note: "Posted", tracking: "ER1" }), /Order unavailable/); // cashier cannot ship
+  await as(ids.S);
+  await fails(() => api("order.transition", { id: os.id, action: "ship", note: "Posted", tracking: "" }), /tracking number/);
+  await api("order.transition", { id: os.id, action: "ship", note: "Posted at Pos Laju", tracking: " ER123456789MY ", courier: "Pos Laju" });
+  rows = await root(`select status, tracking_number, courier from hub.orders where id='${os.id}'`);
+  assert.deepEqual(rows[0], { status: "shipped", tracking_number: "ER123456789MY", courier: "Pos Laju" });
+  rows = await root(`select to_email, sent_at from hub.email_outbox where order_id='${os.id}'`);
+  assert.equal(rows.length, 1, "one shipping email queued"); assert.equal(rows[0].to_email, "reader.b@example.my");
+  await as(ids.B); await fails(() => db.query("select * from hub.email_outbox"), /permission denied/);
+  await server();
+  const mail = await srv("email.claim", null);
+  assert.equal(mail.kind, "shipped"); assert.equal(mail.to, "reader.b@example.my");
+  assert.equal(mail.order.tracking_number, "ER123456789MY"); assert.equal(mail.order.courier, "Pos Laju");
+  assert.equal(mail.order.items[0].title, "Ship Book"); assert.match(mail.order.ref, /^FX-/);
+  assert.equal(await srv("email.claim", null), null, "leased email is not handed out twice");
+  await srv("email.retry", null, { id: mail.id, lease: mail.lease, error: "Resend 500", delay: 60 });
+  rows = await root(`select last_error, sent_at from hub.email_outbox where id='${mail.id}'`); assert.equal(rows[0].last_error, "Resend 500");
+  await root(`update hub.email_outbox set available_at=now() where id='${mail.id}'`);
+  await server(); const again = await srv("email.claim", null); assert.equal(again.attempts, 2);
+  await srv("email.sent", null, { id: again.id, lease: again.lease });
+  rows = await root(`select sent_at from hub.email_outbox where id='${mail.id}'`); assert.ok(rows[0].sent_at, "marked sent");
+  await server(); assert.equal(await srv("email.claim", null), null, "nothing left to send");
+  await as(ids.B); snap = await api("snapshot");
+  assert.equal(snap.orders.find((o: any) => o.id === os.id).courier, "Pos Laju", "customer sees the courier");
+  await as(ids.S);
+
   // Preorder campaign
   const pre = await api("book.save", { slug: "pre-book", title: "Pre Book", price: 30, sale_mode: "preorder", active: true });
   const camp = await api("campaign.save", { book_id: pre.id, title: "Launch", opens_at: new Date(Date.now() - 3600e3).toISOString(),
